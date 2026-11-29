@@ -5,9 +5,16 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Game Selection</title>
   
+  <!-- Velocità: connessioni anticipate + moduli precaricati -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
+  <link rel="modulepreload" href="https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js">
+  <link rel="modulepreload" href="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js">
+  <link rel="modulepreload" href="db.js">
+
   <!-- FONT stile Carcassonne -->
-  <link href="https://fonts.googleapis.com/css2?family=MedievalSharp&display=swap" rel="stylesheet">
-  <link href="https://fonts.googleapis.com/css2?family=Permanent+Marker&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=MedievalSharp&family=Permanent+Marker&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
@@ -74,60 +81,8 @@
     </div>
   </div>
   
-  <!-- ADMIN PANEL -->
-  <div id="adminPanel" class="hidden">
-    <div class="admin-modal">
-      <button id="closeAdminBtn">✖</button>
-      
-      <!-- Sezione password -->
-      <div id="adminPasswordSection">
-        <h2>Accesso Admin</h2>
-        <input type="password" id="adminPasswordInput" placeholder="Password" />
-        <button id="adminLoginBtn" class="admin-btn">Accedi</button>
-      </div>
-      
-      <!-- Contenuto admin -->
-      <div id="adminContent" class="hidden">
-        <h2>Pannello Admin</h2>
-        
-        <!-- Filtro Date + Orario -->
-        <div class="date-filter">
-          <h3>Filtra per Data e Orario</h3>
-          <div class="date-inputs">
-            <label>
-              Da (data):
-              <input type="date" id="dateFrom">
-            </label>
-            <label>
-              Orario da:
-              <input type="time" id="timeFrom">
-            </label>
-            <label>
-              A (data):
-              <input type="date" id="dateTo">
-            </label>
-            <label>
-              Orario a:
-              <input type="time" id="timeTo">
-            </label>
-            <button id="applyDateFilter">Applica</button>
-            <button id="resetDateFilter" style="background:#dc3545;">Reset</button>
-          </div>
-        </div>
-        
-        <!-- Grafico -->
-        <div id="chartContainer">
-          <canvas id="voteChart" height="300"></canvas>
-        </div>
-        
-        <!-- Tabella voti -->
-        <div id="votesTable"></div>
-        
-        <!-- Pulsante reset -->
-        <button id="resetDataBtn" class="reset-btn">🗑️ Cancella Tutti i Dati</button>
-      </div>
-    </div>
-  </div>
+  <!-- ADMIN PANEL: il contenuto viene creato da admin.js solo quando serve -->
+  <div id="adminPanel" class="hidden"></div>
   
   <!-- POPUP -->
   <div id="popupOverlay" class="popup-overlay">
@@ -137,9 +92,16 @@
     </div>
   </div>
   
-  <script src="https://unpkg.com/@supabase/supabase-js@2"></script>
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
-    <script src="games-data.js"></script>
-  <script src="script.js"></script>
+  <script type="module" src="script.js"></script>
+  <script>
+    // Rete di sicurezza: se i moduli non si caricano (offline / CDN bloccato) la pagina non resta bianca
+    setTimeout(function () {
+      if (document.body.classList.contains('loaded')) return;
+      document.body.classList.add('loaded');
+      var l = document.getElementById('loadingScreen'); if (l) l.classList.add('fade-out');
+      var g = document.getElementById('grid');
+      if (g && !g.children.length) g.innerHTML = '<p style="grid-column:1/-1;text-align:center;padding:40px;color:rgba(255,255,255,.75);font-size:1.1rem">Impossibile caricare i giochi. Controlla la connessione e ricarica la pagina.</p>';
+    }, 8000);
+  </script>
 </body>
 </html>

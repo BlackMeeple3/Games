@@ -1,12 +1,9 @@
-// --- 1️⃣ Supabase client ---
-const supabaseClient = window.supabase.createClient(
-  'https://axdwlpufjxbjxqtuveal.supabase.co',
-  'sb_publishable_j3_92NhNt3Ui-GDFxbpcbQ_Km4oDBDg'
-);
+// --- 1️⃣ Dati: Firestore (vedi db.js) ---
+import { watchGames, watchActivePoll, submitVote, isConfigured } from './db.js';
 
-// ⚠️ LISTA iFINALE USATA DA TUTTO IL CODICE
-// gamesRaw è definita in games-data.js, incluso prima di questo script
+// Lista finale usata da tutto il codice: arriva in tempo reale da Firestore
 let games = [];
+let activePoll;            // undefined = non ancora caricato · null = nessun sondaggio · {id,name,status}
 
 // --- 2️⃣ Riferimenti DOM ---
 const grid = document.getElementById('grid');
@@ -16,26 +13,10 @@ const nameInput = document.getElementById('altroInput');
 const sendBtn = document.getElementById('send');
 const closeNameSectionBtn = document.getElementById('closeNameSection');
 const adminBtn = document.getElementById('adminBtn');
-const adminPanel = document.getElementById('adminPanel');
-const adminPasswordSection = document.getElementById('adminPasswordSection');
-const adminPasswordInput = document.getElementById('adminPasswordInput');
-const adminLoginBtn = document.getElementById('adminLoginBtn');
-const closeAdminBtn = document.getElementById('closeAdminBtn');
-const adminContent = document.getElementById('adminContent');
-const resetDataBtn = document.getElementById('resetDataBtn');
-const chartCanvas = document.getElementById('voteChart');
 const loadingScreen = document.getElementById('loadingScreen');
 const mainTitle = document.getElementById('mainTitle');
-const dateFrom = document.getElementById('dateFrom');
-const dateTo = document.getElementById('dateTo');
-const timeFrom = document.getElementById('timeFrom');
-const timeTo = document.getElementById('timeTo');
-const applyDateFilter = document.getElementById('applyDateFilter');
-const resetDateFilter = document.getElementById('resetDateFilter');
 
 let selected = [];
-let isAdmin = false;
-let dateFilterRange = { from: null, to: null };
 
 // Stato selezione nome
 let selectedPresetName = null;
@@ -60,7 +41,7 @@ function showPopup(game) {
 
   const pdfLinkHtml = game.pdfLink
     ? `<div class="popup-section">
-        <a href="${game.pdfLink}" target="_blank" rel="noopener noreferrer" class="popup-pdf-link">
+        <a href="${esc(game.pdfLink)}" target="_blank" rel="noopener noreferrer" class="popup-pdf-link">
           <svg class="pdf-icon" viewBox="0 0 24 24" aria-hidden="true">
             <path d="M6 2h9l5 5v15a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z"/>
             <path d="M14 2v6h6"/>
@@ -71,7 +52,7 @@ function showPopup(game) {
     : '';
 
   popupText.innerHTML = `
-    <h3>${game.name}</h3>
+    <h3>${esc(game.name)}</h3>
     <div class="popup-section">
       <span class="popup-label">Giocatori:</span> ${game.players.min}-${game.players.max}
     </div>
@@ -79,17 +60,17 @@ function showPopup(game) {
       <span class="popup-label">Durata:</span> ${game.time.min}-${game.time.max} min
     </div>
     <div class="popup-section">
-      <span class="popup-label">Categoria:</span> ${game.macroCategory}
+      <span class="popup-label">Categoria:</span> ${esc(game.macroCategory)}
     </div>
     <div class="popup-section">
       <span class="popup-label">Difficoltà:</span> ${difficultyStars}
     </div>
     <div class="popup-section">
-      <span class="popup-label">Tags:</span> ${game.tags.join(', ')}
+      <span class="popup-label">Tags:</span> ${esc((game.tags || []).join(', '))}
     </div>
     ${pdfLinkHtml}
     <div class="popup-section" style="margin-top: 16px;">
-      ${game.description}
+      ${esc(game.description).replace(/\n/g, '<br>')}
     </div>
   `;
   popupOverlay.classList.add('active');
@@ -104,28 +85,59 @@ popupOverlay.onclick = (e) => {
   if (e.target === popupOverlay) closePopup();
 };
 
-// --- 5️⃣ CARICAMENTO GIOCHI ---
-function loadGames() {
-  const checks = gamesRaw.map(game => {
-    return new Promise(resolve => {
-      const img = new Image();
-      img.src = game.image;
-      img.onload = () => resolve(game);
-      img.onerror = () => resolve(null);
-    });
-  });
+// --- 5️⃣ CARICAMENTO GIOCHI (Firestore, tempo reale) ---
+// Prima visita: arrivano dal server. Dalle successive: subito dalla cache locale.
+let filtersBuilt = false;
+let lastSignature = '';
+let firstPaintDone = false;
 
-  Promise.all(checks).then(validGames => {
-    games = validGames.filter(Boolean).slice(0, 50);
-    games.sort((a, b) => {
+function loadGames() {
+  // Rete lenta o assente: dopo 4s mostra comunque la pagina
+  setTimeout(() => { if (!firstPaintDone) { firstPaintDone = true; hideLoadingScreen(); renderGames(); } }, 4000);
+
+  if (!isConfigured) {
+    showGridMessage('Manca la configurazione Firebase: apri firebase-config.js (vedi SETUP.md).');
+    firstPaintDone = true; hideLoadingScreen();
+    return;
+  }
+
+  watchGames(list => {
+    const visible = list.filter(g => g.hidden !== true && g.image);
+    // Evita di ridisegnare se non è cambiato niente (cache → server)
+    const sig = visible.map(g => g.id + ':' + (g.updatedAt?.toMillis?.() || 0)).join('|');
+    if (sig === lastSignature && firstPaintDone) return;
+    lastSignature = sig;
+
+    games = visible.sort((a, b) => {
       if (a.macroCategory !== b.macroCategory)
         return a.macroCategory.localeCompare(b.macroCategory, 'it');
       return a.name.localeCompare(b.name, 'it');
     });
-    createFilters();
+    selected = selected.filter(id => games.some(g => g.id === id));
+    submitBtn.style.display = selected.length ? 'block' : 'none';
+
+    if (!filtersBuilt) { createFilters(); filtersBuilt = true; }
     renderGames();
-    hideLoadingScreen();
+    if (!firstPaintDone) { firstPaintDone = true; hideLoadingScreen(); }
+  }, err => {
+    console.error(err);
+    showGridMessage('Impossibile caricare i giochi. Controlla la connessione e ricarica.');
+    if (!firstPaintDone) { firstPaintDone = true; hideLoadingScreen(); }
   });
+
+  watchActivePoll(p => { activePoll = p; });
+}
+
+function showGridMessage(text) {
+  grid.innerHTML = '';
+  const el = document.createElement('div');
+  el.style.cssText = 'grid-column:1/-1;text-align:center;padding:40px;color:rgba(255,255,255,0.7);font-size:1.1rem;';
+  el.textContent = text;
+  grid.appendChild(el);
+}
+
+function esc(str) {
+  return String(str ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
 // --- 6️⃣ ANIMAZIONE TITOLO ---
@@ -410,7 +422,7 @@ function renderGames() {
   if (filtered.length === 0) {
     const empty = document.createElement('div');
     empty.style.cssText = 'grid-column:1/-1;text-align:center;padding:40px;color:rgba(255,255,255,0.6);font-size:1.1rem;';
-    empty.textContent = 'Nessun gioco corrisponde ai filtri selezionati.';
+    empty.textContent = games.length ? 'Nessun gioco corrisponde ai filtri selezionati.' : 'Il catalogo è ancora vuoto.';
     grid.appendChild(empty);
     return;
   }
@@ -438,7 +450,7 @@ function renderGame(game) {
 
   const difficultyClass = game.difficulty < 3 ? 'easy' : 'hard';
   div.innerHTML = `
-    <img src="${game.image}" alt="${game.name}" class="${game.imageClass || ''}">
+    <img src="${game.image}" alt="${esc(game.name)}" class="${esc(game.imageClass || '')}" loading="lazy" decoding="async">
     <div class="game-icons">
       <div class="game-icon">👥 ${game.players.min}-${game.players.max}</div>
       <div class="game-icon">⏱️ ${game.time.min}-${game.time.max}'</div>
@@ -469,6 +481,11 @@ function renderGame(game) {
 
 // --- 9️⃣ Mostra sezione nome ---
 submitBtn.onclick = () => {
+  // Avvisa subito se il sondaggio è chiuso, prima di far scegliere il nome
+  if (activePoll !== undefined && (!activePoll || activePoll.status !== 'open')) {
+    alert(activePoll ? 'Il sondaggio è chiuso: non si può più votare.' : 'Al momento non c\'è nessun sondaggio aperto.');
+    return;
+  }
   nameSection.classList.remove('hidden');
   document.body.style.overflow = 'hidden';
   selectedPresetName = null;
@@ -503,212 +520,63 @@ closeNameSectionBtn.onclick = () => {
   document.body.style.overflow = 'auto';
 };
 
-// --- 1️⃣1️⃣ Invia dati a Supabase ---
+// --- 1️⃣1️⃣ Invia il voto a Firestore ---
 sendBtn.onclick = async () => {
-  let name = null;
-
   if (selectedPresetName === null) {
     alert('Seleziona il tuo nome!');
     return;
   }
 
+  let name;
   if (selectedPresetName === '__altro__') {
-    const customName = nameInput.value.trim();
-    name = customName || null;
+    name = nameInput.value.trim();
+    if (!name) { alert('Scrivi il tuo nome!'); nameInput.focus(); return; }
   } else {
     name = selectedPresetName;
   }
 
-  const { data: participant, error } = await supabaseClient
-    .from('participants')
-    .insert({ name })
-    .select()
-    .single();
-
-  if (error) { alert(error.message); return; }
-
-  const rows = selected.map(game_id => ({
-    participant_id: participant.id,
-    game_id
-  }));
-
-  const { error: selectionError } = await supabaseClient
-    .from('selections')
-    .insert(rows);
-
-  if (selectionError) { alert(selectionError.message); return; }
-
-  alert('Scelte inviate!');
-  selected = [];
-  document.querySelectorAll('.card').forEach(c => c.classList.remove('selected'));
-  nameInput.value = '';
-  selectedPresetName = null;
-  submitBtn.style.display = 'none';
-  nameSection.classList.add('hidden');
-  document.body.style.overflow = 'auto';
-};
-
-// --- 1️⃣2️⃣ ADMIN PANEL ---
-adminBtn.onclick = () => {
-  adminPanel.classList.remove('hidden');
-  document.body.style.overflow = 'hidden';
-};
-
-closeAdminBtn.onclick = () => {
-  adminPanel.classList.add('hidden');
-  document.body.style.overflow = 'auto';
-  isAdmin = false;
-  adminPasswordSection.classList.remove('hidden');
-  adminContent.classList.add('hidden');
-  adminPasswordInput.value = '';
-};
-
-adminLoginBtn.onclick = () => {
-  if (adminPasswordInput.value === 'ori3') {
-    isAdmin = true;
-    adminPasswordSection.classList.add('hidden');
-    adminContent.classList.remove('hidden');
-    loadAdminData();
-  } else {
-    alert('Password errata!');
-    adminPasswordInput.value = '';
-  }
-};
-
-// --- 1️⃣3️⃣ Filtro date + orario admin ---
-applyDateFilter.onclick = () => {
-  const fromDate = dateFrom.value || null;
-  const fromTime = timeFrom.value || '00:00';
-  const toDate   = dateTo.value   || null;
-  const toTime   = timeTo.value   || '23:59';
-
-  dateFilterRange.from = fromDate ? `${fromDate}T${fromTime}:00` : null;
-  dateFilterRange.to   = toDate   ? `${toDate}T${toTime}:59`    : null;
-  loadAdminData();
-};
-
-resetDateFilter.onclick = () => {
-  dateFilterRange.from = null;
-  dateFilterRange.to   = null;
-  dateFrom.value = '';
-  dateTo.value   = '';
-  timeFrom.value = '';
-  timeTo.value   = '';
-  loadAdminData();
-};
-
-// --- 1️⃣4️⃣ Carica dati admin ---
-async function loadAdminData() {
-  let participantsQuery = supabaseClient
-    .from('participants')
-    .select('*')
-    .order('created_at', { ascending: false });
-
-  if (dateFilterRange.from) participantsQuery = participantsQuery.gte('created_at', dateFilterRange.from);
-  if (dateFilterRange.to)   participantsQuery = participantsQuery.lte('created_at', dateFilterRange.to);
-
-  const { data: participants } = await participantsQuery;
-  if (!participants) { alert('Errore nel caricamento dei dati'); return; }
-
-  const participantIds = participants.map(p => p.id);
-
-  let selectionsQuery = supabaseClient.from('selections').select('*');
-  if (participantIds.length > 0) {
-    selectionsQuery = selectionsQuery.in('participant_id', participantIds);
-  } else {
-    selectionsQuery = selectionsQuery.eq('participant_id', -1);
-  }
-
-  const { data: selections } = await selectionsQuery;
-  displayVotesTable(participants, selections || []);
-  displayChart(selections || []);
-}
-
-// --- 1️⃣5️⃣ Tabella voti ---
-function displayVotesTable(participants, selections) {
-  const tableDiv = document.getElementById('votesTable');
-  let html = '<h3>Voti per Partecipante</h3><div style="overflow-x:auto;">';
-
-  participants.forEach(p => {
-    const userSelections = selections
-      .filter(s => s.participant_id === p.id)
-      .map(s => games.find(g => g.id === s.game_id)?.name || s.game_id)
-      .join(', ');
-
-    html += `
-      <div style="padding:12px; border-bottom:1px solid #eee;">
-        <strong>${p.name || 'Anonimo'}</strong>
-        (${new Date(p.created_at).toLocaleString('it-IT')})<br>
-        <small>Voti: ${userSelections || 'Nessuno'}</small>
-      </div>
-    `;
-  });
-
-  html += '</div>';
-  tableDiv.innerHTML = html;
-}
-
-// --- 1️⃣6️⃣ Grafico ---
-function displayChart(selections) {
-  const voteCounts = {};
-  selections.forEach(s => {
-    voteCounts[s.game_id] = (voteCounts[s.game_id] || 0) + 1;
-  });
-
-  const sortedGames = Object.entries(voteCounts).sort((a, b) => b[1] - a[1]);
-
-  if (sortedGames.length === 0) {
-    document.getElementById('chartContainer').innerHTML = '<p>Nessun voto ancora</p>';
+  if (!activePoll || activePoll.status !== 'open') {
+    alert('Il sondaggio è chiuso o non ancora aperto.');
     return;
   }
 
-  const labels = sortedGames.map(([id]) => games.find(g => g.id === id)?.name || id);
-  const data   = sortedGames.map(([, count]) => count);
-  const colors = sortedGames.map((_, i) => `hsl(${(i * 137.5) % 360},70%,60%)`);
-
-  const ctx = chartCanvas.getContext('2d');
-  if (window.adminChart) window.adminChart.destroy();
-
-  window.adminChart = new Chart(ctx, {
-    type: 'bar',
-    data: {
-      labels,
-      datasets: [{
-        label: 'Numero Voti',
-        data,
-        backgroundColor: colors,
-        borderColor: colors.map(c => c.replace('60%', '40%')),
-        borderWidth: 2
-      }]
-    },
-    options: {
-      responsive: true,
-      maintainAspectRatio: false,
-      scales: {
-        y: { beginAtZero: true, ticks: { stepSize: 1 } },
-        x: { ticks: { autoSkip: false, maxRotation: 45, minRotation: 45 } }
-      },
-      plugins: {
-        legend: { display: false },
-        title: { display: true, text: 'Giochi Più Votati', font: { size: 18, weight: 'bold' } }
-      }
-    }
-  });
-}
-
-// --- 1️⃣7️⃣ Reset dati ---
-resetDataBtn.onclick = async () => {
-  if (!confirm('Sei sicuro di voler cancellare TUTTI i dati?')) return;
+  sendBtn.disabled = true;
+  sendBtn.textContent = 'Invio…';
   try {
-    const { error: e1 } = await supabaseClient.from('selections').delete().gte('id', 0);
-    if (e1) throw e1;
-    const { error: e2 } = await supabaseClient.from('participants').delete().gte('id', 0);
-    if (e2) throw e2;
-    alert('Tutti i dati sono stati cancellati!');
-    loadAdminData();
+    const result = await submitVote({ pollId: activePoll.id, name, gameIds: [...selected] });
+    alert(result === 'pending'
+      ? 'Sei offline: il voto verrà inviato appena torna la connessione.'
+      : 'Scelte inviate!');
+    selected = [];
+    document.querySelectorAll('.card').forEach(c => c.classList.remove('selected'));
+    nameInput.value = '';
+    selectedPresetName = null;
+    submitBtn.style.display = 'none';
+    nameSection.classList.add('hidden');
+    document.body.style.overflow = 'auto';
   } catch (err) {
-    alert('Errore durante il reset');
     console.error(err);
+    alert(err.code === 'permission-denied'
+      ? 'Il sondaggio è stato chiuso mentre votavi.'
+      : 'Errore nell\'invio: ' + err.message);
+  } finally {
+    sendBtn.disabled = false;
+    sendBtn.textContent = 'Invia';
+  }
+};
+
+// --- 1️⃣2️⃣ ADMIN: il pannello si scarica solo quando serve (sito più veloce) ---
+let adminModule = null;
+adminBtn.onclick = async () => {
+  adminBtn.classList.add('loading');
+  try {
+    adminModule = adminModule || await import('./admin.js');
+    adminModule.openAdmin();
+  } catch (err) {
+    console.error(err);
+    alert('Impossibile aprire il pannello admin: ' + err.message);
+  } finally {
+    adminBtn.classList.remove('loading');
   }
 };
 
@@ -733,7 +601,7 @@ function createFloatingObjects() {
   document.body.appendChild(container);
 }
 
-fetch('/games/meeple.svg')
+fetch('games/meeple.svg')
   .then(res => res.text())
   .then(svg => {
     MEEPLES.push(svg);

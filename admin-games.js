@@ -1,0 +1,487 @@
+// ============================================================
+//  admin-games.js — elenco giochi, editor guidato e ritaglio foto
+// ============================================================
+import { esc, toast, askConfirm, encodeCanvas, setHTML } from './admin-util.js';
+
+const DIFF_HINT = ['Banale', 'Leggerissimo', 'Facile', 'Medio', 'Impegnativo', 'Pesante'];
+
+// ────────────────────────────────────────────────────────────
+//  ELENCO
+// ────────────────────────────────────────────────────────────
+export function gamesTabHTML(ctx) {
+  return ctx.S.edit ? editorHTML(ctx) : `
+    <div class="ad-toolbar">
+      <input class="ad-input grow" data-bind="gq" type="search" placeholder="🔎 Cerca un gioco…" value="${esc(ctx.S.gq || '')}">
+      <select class="ad-input" data-bind="gvis">
+        <option value="all"${ctx.S.gvis === 'all' ? ' selected' : ''}>Tutti</option>
+        <option value="visible"${ctx.S.gvis === 'visible' ? ' selected' : ''}>Visibili</option>
+        <option value="hidden"${ctx.S.gvis === 'hidden' ? ' selected' : ''}>Nascosti</option>
+      </select>
+      <button class="ad-btn primary" data-act="g-new">＋ Nuovo gioco</button>
+    </div>
+    <div id="adGameStats" class="ad-muted"></div>
+    <div id="adGameList" class="ad-list"></div>`;
+}
+
+export function renderGameList(ctx) {
+  const list = document.getElementById('adGameList');
+  if (!list) return;
+  const { S } = ctx;
+  const q = (S.gq || '').trim().toLowerCase();
+  let rows = [...S.games].sort((a, b) => (a.name || '').localeCompare(b.name || '', 'it'));
+  if (S.gvis === 'visible') rows = rows.filter(g => !g.hidden && g.image);
+  if (S.gvis === 'hidden') rows = rows.filter(g => g.hidden || !g.image);
+  if (q) rows = rows.filter(g => (g.name + ' ' + (g.tags || []).join(' ') + ' ' + g.macroCategory).toLowerCase().includes(q));
+
+  const bytes = S.games.reduce((n, g) => n + (g.image ? g.image.length : 0), 0);
+  const hiddenN = S.games.filter(g => g.hidden || !g.image).length;
+  document.getElementById('adGameStats').textContent =
+    `${S.games.length} giochi · ${S.games.length - hiddenN} visibili · ${hiddenN} nascosti · foto: ${(bytes / 1048576).toFixed(1)} MB`;
+
+  if (!rows.length) {
+    setHTML(list, `<div class="ad-empty">${S.games.length
+      ? 'Nessun gioco corrisponde alla ricerca.'
+      : 'Il catalogo è vuoto. Aggiungi un gioco oppure vai su <b>Strumenti</b> per importare quelli vecchi.'}</div>`);
+    return;
+  }
+  setHTML(list, rows.map(g => `
+    <div class="ad-grow${g.hidden || !g.image ? ' is-hidden' : ''}">
+      ${g.image ? `<img class="ad-thumb" src="${g.image}" alt="" loading="lazy">` : '<div class="ad-thumb ad-nothumb">📷</div>'}
+      <div class="ad-gbody">
+        <b>${esc(g.name)}</b>
+        <small>👥 ${g.players?.min}-${g.players?.max} · ⏱ ${g.time?.min}-${g.time?.max}' · ⚖ ${g.difficulty}/5 · ${esc(g.macroCategory)}</small>
+        ${!g.image ? '<small class="ad-warn">Manca la foto: non è visibile nel sito</small>' : g.hidden ? '<small class="ad-warn">Nascosto dal sito</small>' : ''}
+      </div>
+      <div class="ad-gact">
+        <button class="ad-ico" data-act="g-edit" data-id="${esc(g.id)}" title="Modifica">✏️</button>
+        <button class="ad-ico" data-act="g-toggle" data-id="${esc(g.id)}" title="${g.hidden ? 'Mostra' : 'Nascondi'}">${g.hidden ? '🙈' : '👁️'}</button>
+        <button class="ad-ico" data-act="g-del" data-id="${esc(g.id)}" title="Elimina">🗑️</button>
+      </div>
+    </div>`).join(''));
+}
+
+// ────────────────────────────────────────────────────────────
+//  EDITOR
+// ────────────────────────────────────────────────────────────
+function defaults(ctx) {
+  const cats = categories(ctx);
+  return {
+    name: '', description: '', image: '', players: { min: 2, max: 4 }, time: { min: 30, max: 60 },
+    tags: [], macroCategory: cats[0], difficulty: 2, pdfLink: '', hidden: false
+  };
+}
+function categories(ctx) {
+  const c = [...new Set(ctx.S.games.map(g => g.macroCategory).filter(Boolean))].sort();
+  return c.length ? c : ['strategici', 'party game'];
+}
+function topTags(ctx, current) {
+  const f = {};
+  ctx.S.games.forEach(g => (g.tags || []).forEach(t => f[t] = (f[t] || 0) + 1));
+  return Object.entries(f).sort((a, b) => b[1] - a[1]).map(x => x[0])
+    .filter(t => !current.includes(t)).slice(0, 14);
+}
+
+function editorHTML(ctx) {
+  const e = ctx.S.edit, g = e.game, cats = categories(ctx);
+  const catKnown = cats.includes(g.macroCategory);
+  return `
+  <form id="adGForm" class="ad-form" autocomplete="off" novalidate>
+    <div class="ad-formhead">
+      <button type="button" class="ad-btn ghost" data-act="g-cancel">← Elenco</button>
+      <h3>${e.id ? 'Modifica gioco' : 'Nuovo gioco'}</h3>
+    </div>
+
+    <section class="ad-card">
+      <h4>📷 Foto</h4>
+      <div id="adCrop"></div>
+    </section>
+
+    <section class="ad-card">
+      <h4>📝 Dati</h4>
+      <label class="ad-lbl">Nome *
+        <input class="ad-input" name="name" maxlength="80" value="${esc(g.name)}" placeholder="Es. Cascadia">
+      </label>
+      <div class="ad-grid2">
+        <label class="ad-lbl">Giocatori min <input class="ad-input" type="number" inputmode="numeric" name="pmin" min="1" max="50" value="${g.players.min}"></label>
+        <label class="ad-lbl">Giocatori max <input class="ad-input" type="number" inputmode="numeric" name="pmax" min="1" max="50" value="${g.players.max}"></label>
+        <label class="ad-lbl">Durata min (minuti) <input class="ad-input" type="number" inputmode="numeric" name="tmin" min="1" max="600" value="${g.time.min}"></label>
+        <label class="ad-lbl">Durata max (minuti) <input class="ad-input" type="number" inputmode="numeric" name="tmax" min="1" max="600" value="${g.time.max}"></label>
+      </div>
+
+      <label class="ad-lbl">Categoria
+        <select class="ad-input" name="cat">
+          ${cats.map(c => `<option value="${esc(c)}"${c === g.macroCategory ? ' selected' : ''}>${esc(c)}</option>`).join('')}
+          ${catKnown ? '' : `<option value="${esc(g.macroCategory)}" selected>${esc(g.macroCategory)}</option>`}
+          <option value="__new__">➕ Nuova categoria…</option>
+        </select>
+      </label>
+      <input class="ad-input hidden" name="newcat" maxlength="30" placeholder="Nome nuova categoria">
+
+      <div class="ad-lbl">Difficoltà
+        <div class="ad-seg" id="adDiff">
+          ${[0, 1, 2, 3, 4, 5].map(n => `<label><input type="radio" name="diff" value="${n}"${n === Number(g.difficulty) ? ' checked' : ''}><span>${n}</span></label>`).join('')}
+        </div>
+        <small class="ad-muted" id="adDiffHint">${DIFF_HINT[g.difficulty] || ''} · il sito considera “facili” i giochi fino a 2</small>
+      </div>
+
+      <label class="ad-lbl">Tag <small class="ad-muted">(separati da virgola)</small>
+        <input class="ad-input" name="tags" value="${esc((g.tags || []).join(', '))}" placeholder="strategico, familiare, carte">
+      </label>
+      <div class="ad-chips" id="adTagSug">${topTags(ctx, g.tags || []).map(t => `<button type="button" class="ad-chip" data-act="g-tag" data-tag="${esc(t)}">+ ${esc(t)}</button>`).join('')}</div>
+
+      <label class="ad-lbl">Regolamento <small class="ad-muted">(link a un sito o al PDF su GitHub, es. games/regole.pdf)</small>
+        <input class="ad-input" name="pdf" type="text" value="${esc(g.pdfLink || '')}" placeholder="https://…">
+      </label>
+
+      <label class="ad-lbl">Descrizione
+        <textarea class="ad-input" name="desc" rows="5" placeholder="Come si gioca, in due righe…">${esc(g.description)}</textarea>
+      </label>
+      <button type="button" class="ad-btn ghost small" data-act="g-gen">✨ Genera inizio descrizione dai dati</button>
+
+      <label class="ad-switch"><input type="checkbox" name="visible"${g.hidden ? '' : ' checked'}> <span>Visibile nel sito</span></label>
+    </section>
+
+    <div class="ad-stickybar">
+      <button type="button" class="ad-btn ghost" data-act="g-cancel">Annulla</button>
+      <button type="submit" class="ad-btn primary" id="adGSave">💾 Salva gioco</button>
+    </div>
+  </form>`;
+}
+
+export function openEditor(ctx, id) {
+  const base = id ? ctx.S.games.find(g => g.id === id) : null;
+  ctx.S.edit = {
+    id: id || null,
+    game: base
+      ? { ...defaults(ctx), ...base, players: { ...base.players }, time: { ...base.time }, tags: [...(base.tags || [])] }
+      : defaults(ctx)
+  };
+  ctx.render();
+}
+
+/** Da chiamare dopo che l'HTML dell'editor è nel DOM */
+export function mountEditor(ctx) {
+  const e = ctx.S.edit;
+  const form = document.getElementById('adGForm');
+  if (!e || !form) return;
+
+  const crop = createCropper(document.getElementById('adCrop'), { initial: e.game.image });
+  e.crop = crop;
+
+  const catSel = form.elements.cat;
+  catSel.onchange = () => {
+    const isNew = catSel.value === '__new__';
+    form.elements.newcat.classList.toggle('hidden', !isNew);
+    if (isNew) form.elements.newcat.focus();
+  };
+  form.querySelectorAll('input[name=diff]').forEach(r => r.onchange = () => {
+    document.getElementById('adDiffHint').textContent =
+      `${DIFF_HINT[r.value]} · il sito considera “facili” i giochi fino a 2`;
+  });
+  form.onsubmit = ev => { ev.preventDefault(); saveGame(ctx); };
+}
+
+export function unmountEditor(ctx) {
+  ctx.S.edit?.crop?.destroy?.();
+}
+
+function readForm(ctx) {
+  const f = document.getElementById('adGForm').elements;
+  const n = k => parseInt(f[k].value, 10);
+  const cat = f.cat.value === '__new__' ? f.newcat.value.trim().toLowerCase() : f.cat.value;
+  return {
+    name: f.name.value.trim(),
+    description: f.desc.value.trim(),
+    players: { min: n('pmin'), max: n('pmax') },
+    time: { min: n('tmin'), max: n('tmax') },
+    macroCategory: cat,
+    difficulty: parseInt(document.querySelector('#adDiff input:checked')?.value ?? '2', 10),
+    tags: [...new Set(f.tags.value.split(',').map(t => t.trim().toLowerCase()).filter(Boolean))],
+    pdfLink: f.pdf.value.trim().replace(/^\/+(?=games\/)/, ''),
+    hidden: !f.visible.checked
+  };
+}
+
+function validate(d, hasImage) {
+  if (!d.name) return 'Scrivi il nome del gioco.';
+  if (!(d.players.min >= 1 && d.players.max >= d.players.min)) return 'Controlla il numero di giocatori (min ≤ max).';
+  if (!(d.time.min >= 1 && d.time.max >= d.time.min)) return 'Controlla la durata (min ≤ max).';
+  if (!d.macroCategory) return 'Scegli o scrivi una categoria.';
+  if (!hasImage) return 'Aggiungi una foto: senza foto il gioco non compare nel sito.';
+  return null;
+}
+
+async function saveGame(ctx) {
+  const { S, fs, db } = ctx;
+  const e = S.edit;
+  const d = readForm(ctx);
+  const hasImage = e.crop.hasNew() || !!e.game.image;
+  const err = validate(d, hasImage);
+  if (err) { toast(err, 'err'); return; }
+
+  const btn = document.getElementById('adGSave');
+  btn.disabled = true; btn.textContent = 'Salvataggio…';
+  try {
+    const data = {
+      ...d,
+      playtimeCategory: d.time.max < 30 ? '< 30 min' : d.time.max <= 60 ? 'Tra 30 e 60 min' : '> 60 min',
+      updatedAt: fs.serverTimestamp()
+    };
+    if (!d.pdfLink) data.pdfLink = fs.deleteField();
+    if (e.crop.hasNew()) {
+      const out = await e.crop.export();
+      data.image = out.dataUrl;
+      data.imageClass = fs.deleteField();   // la nuova foto è già inquadrata 4:3
+    }
+    const ref = e.id ? fs.doc(db, 'games', e.id) : fs.doc(fs.collection(db, 'games'));
+    await fs.setDoc(ref, data, { merge: true });
+    toast(e.id ? 'Gioco aggiornato ✓' : 'Gioco aggiunto ✓');
+    unmountEditor(ctx);
+    S.edit = null;
+    ctx.render();
+  } catch (ex) {
+    console.error(ex);
+    toast('Errore nel salvataggio: ' + (ex.code || ex.message), 'err');
+    btn.disabled = false; btn.textContent = '💾 Salva gioco';
+  }
+}
+
+// ────────────────────────────────────────────────────────────
+//  AZIONI (click delegati dal core)
+// ────────────────────────────────────────────────────────────
+export async function onGameAction(ctx, act, el) {
+  const { S, fs, db } = ctx;
+  switch (act) {
+    case 'g-new': openEditor(ctx, null); return true;
+    case 'g-edit': openEditor(ctx, el.dataset.id); return true;
+    case 'g-cancel': unmountEditor(ctx); S.edit = null; ctx.render(); return true;
+    case 'g-toggle': {
+      const g = S.games.find(x => x.id === el.dataset.id);
+      await fs.updateDoc(fs.doc(db, 'games', g.id), { hidden: !g.hidden, updatedAt: fs.serverTimestamp() });
+      toast(g.hidden ? 'Ora è visibile nel sito' : 'Nascosto dal sito');
+      return true;
+    }
+    case 'g-del': {
+      const g = S.games.find(x => x.id === el.dataset.id);
+      const ok = await askConfirm(`Eliminare <b>${esc(g.name)}</b> per sempre?<br><small>I voti già dati restano, ma il gioco sparisce dalle classifiche con il nome.</small>`,
+        { okText: 'Elimina', danger: true });
+      if (ok) { await fs.deleteDoc(fs.doc(db, 'games', g.id)); toast('Gioco eliminato'); }
+      return true;
+    }
+    case 'g-tag': {
+      const inp = document.querySelector('#adGForm [name=tags]');
+      inp.value = inp.value.trim().replace(/,$/, '');
+      inp.value += (inp.value ? ', ' : '') + el.dataset.tag;
+      el.remove();
+      return true;
+    }
+    case 'g-gen': {
+      const d = readForm(ctx);
+      const rng = (a, b) => a === b ? a : `${a}-${b}`;
+      const ta = document.querySelector('#adGForm [name=desc]');
+      const intro = `${d.name || 'Questo gioco'} è un gioco da tavolo per ${rng(d.players.min, d.players.max)} giocatori della durata di circa ${rng(d.time.min, d.time.max)} minuti, in cui i partecipanti `;
+      ta.value = ta.value.trim() ? ta.value.trim() + '\n\n' + intro : intro;
+      ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
+      return true;
+    }
+  }
+  return false;
+}
+
+export function onGameInput(ctx, el) {
+  if (el.dataset.bind === 'gq') { ctx.S.gq = el.value; renderGameList(ctx); return true; }
+  if (el.dataset.bind === 'gvis') { ctx.S.gvis = el.value; renderGameList(ctx); return true; }
+  return false;
+}
+
+// ────────────────────────────────────────────────────────────
+//  CROPPER — ritaglio 4:3, zoom, rotazione, "migliora luce"
+// ────────────────────────────────────────────────────────────
+function createCropper(mount, { initial }) {
+  const W = 640, H = 480;
+  mount.innerHTML = `
+    <div class="ad-crop">
+      <div class="ad-drop" data-el="drop">
+        <canvas width="${W}" height="${H}"></canvas>
+        <div class="ad-drop-hint" data-el="hint">
+          <div class="ad-drop-ico">📷</div>
+          <b>Scatta o scegli una foto</b>
+          <small>puoi anche trascinarla qui o incollarla (Ctrl+V)</small>
+        </div>
+      </div>
+      <div class="ad-crop-tools hidden" data-el="tools">
+        <label class="ad-zoom">🔍 <input type="range" min="1" max="4" step="0.01" value="1" data-el="zoom"></label>
+        <button type="button" class="ad-btn ghost small" data-el="rot">⟳ Ruota</button>
+        <button type="button" class="ad-btn ghost small" data-el="reset">⤢ Adatta</button>
+        <label class="ad-chk"><input type="checkbox" data-el="enh" checked> ✨ Migliora luce</label>
+      </div>
+      <div class="ad-crop-row">
+        <button type="button" class="ad-btn ghost small" data-el="pick">📁 <span data-el="picklbl">Scegli foto</span></button>
+        <span class="ad-muted" data-el="info">Trascina per spostare · pizzica o usa lo zoom</span>
+      </div>
+      <input type="file" accept="image/*" hidden data-el="file">
+    </div>`;
+
+  const $ = k => mount.querySelector(`[data-el="${k}"]`);
+  const cv = mount.querySelector('canvas');
+  const ctx2 = cv.getContext('2d', { willReadFrequently: true });
+  const zoom = $('zoom'), enhBox = $('enh'), info = $('info');
+
+  let work = null, iw = 0, ih = 0, cover = 1, z = 1, cx = 0, cy = 0;
+  let bg = '#1d2540', hasNew = false, dragging = false, infoTimer;
+
+  // stato iniziale: foto esistente (sola anteprima) o vuoto
+  if (initial) {
+    const im = new Image();
+    im.onload = () => {
+      const k = Math.max(W / im.width, H / im.height);
+      ctx2.fillStyle = '#1d2540'; ctx2.fillRect(0, 0, W, H);
+      ctx2.drawImage(im, (W - im.width * k) / 2, (H - im.height * k) / 2, im.width * k, im.height * k);
+      $('hint').classList.add('hidden');
+      $('picklbl').textContent = 'Cambia foto';
+      info.textContent = 'Foto attuale · scegline una nuova per sostituirla';
+    };
+    im.src = initial;
+  } else {
+    ctx2.fillStyle = '#1d2540'; ctx2.fillRect(0, 0, W, H);
+  }
+
+  function setSource(bmp) {
+    const k = Math.min(1, 2000 / Math.max(bmp.width, bmp.height));
+    work = document.createElement('canvas');
+    work.width = Math.round(bmp.width * k); work.height = Math.round(bmp.height * k);
+    work.getContext('2d').drawImage(bmp, 0, 0, work.width, work.height);
+    bmp.close?.();
+    hasNew = true;
+    $('hint').classList.add('hidden');
+    $('tools').classList.remove('hidden');
+    $('picklbl').textContent = 'Cambia foto';
+    resetView();
+  }
+
+  function resetView() {
+    iw = work.width; ih = work.height;
+    cover = Math.max(W / iw, H / ih);
+    const contain = Math.min(W / iw, H / ih);
+    zoom.min = (contain / cover).toFixed(2);
+    z = 1; zoom.value = 1; cx = iw / 2; cy = ih / 2;
+    const t = document.createElement('canvas'); t.width = t.height = 1;
+    const tc = t.getContext('2d'); tc.drawImage(work, 0, 0, 1, 1);
+    const [r, g, b] = tc.getImageData(0, 0, 1, 1).data;
+    bg = `rgb(${r},${g},${b})`;
+    draw();
+  }
+
+  function clamp() {
+    const scale = cover * z, vw = W / scale, vh = H / scale;
+    cx = vw >= iw ? iw / 2 : Math.min(Math.max(cx, vw / 2), iw - vw / 2);
+    cy = vh >= ih ? ih / 2 : Math.min(Math.max(cy, vh / 2), ih - vh / 2);
+  }
+
+  function draw() {
+    if (!work) return;
+    clamp();
+    const scale = cover * z, vw = W / scale, vh = H / scale;
+    ctx2.fillStyle = bg; ctx2.fillRect(0, 0, W, H);
+    let sx = cx - vw / 2, sy = cy - vh / 2, sw = vw, sh = vh, dx = 0, dy = 0, dw = W, dh = H;
+    if (vw >= iw) { sx = 0; sw = iw; dw = iw * scale; dx = (W - dw) / 2; }
+    if (vh >= ih) { sy = 0; sh = ih; dh = ih * scale; dy = (H - dh) / 2; }
+    sx = Math.max(0, sx); sy = Math.max(0, sy);
+    sw = Math.min(sw, iw - sx); sh = Math.min(sh, ih - sy);
+    ctx2.imageSmoothingQuality = 'high';
+    ctx2.drawImage(work, sx, sy, sw, sh, dx, dy, dw, dh);
+    if (enhBox.checked && !dragging) enhance();
+    clearTimeout(infoTimer);
+    infoTimer = setTimeout(async () => {
+      if (dragging) return;
+      const o = await encodeCanvas(cv);
+      info.textContent = `Foto pronta · ${o.type === 'image/webp' ? 'WebP' : 'JPEG'} · ${Math.round(o.bytes / 1024)} KB`;
+    }, 350);
+  }
+
+  // Auto-livelli: stira le luci e le ombre (1%–99%)
+  function enhance() {
+    const id = ctx2.getImageData(0, 0, W, H), d = id.data, hist = new Uint32Array(256);
+    for (let i = 0; i < d.length; i += 4) hist[(d[i] * 54 + d[i + 1] * 183 + d[i + 2] * 19) >> 8]++;
+    const total = W * H;
+    let lo = 0, acc = 0; while (lo < 255 && acc + hist[lo] < total * 0.01) acc += hist[lo++];
+    let hi = 255; acc = 0; while (hi > 0 && acc + hist[hi] < total * 0.01) acc += hist[hi--];
+    if (hi - lo < 40) return;
+    const lut = new Uint8ClampedArray(256);
+    for (let v = 0; v < 256; v++) lut[v] = ((v - lo) / (hi - lo)) * 255;
+    for (let i = 0; i < d.length; i += 4) { d[i] = lut[d[i]]; d[i + 1] = lut[d[i + 1]]; d[i + 2] = lut[d[i + 2]]; }
+    ctx2.putImageData(id, 0, 0);
+  }
+
+  async function loadFile(f) {
+    if (!f || !f.type.startsWith('image/')) { toast('Quel file non è un’immagine', 'err'); return; }
+    try {
+      const bmp = await createImageBitmap(f, { imageOrientation: 'from-image' }).catch(() => createImageBitmap(f));
+      setSource(bmp);
+    } catch (e) {
+      console.error(e);
+      toast('Impossibile leggere la foto (prova JPG o PNG)', 'err');
+    }
+  }
+
+  // ── input: file, drag&drop, incolla
+  const file = $('file');
+  $('pick').onclick = () => file.click();
+  $('drop').addEventListener('click', ev => { if (!hasNew && ev.target.closest('[data-el=hint], canvas')) file.click(); });
+  file.onchange = () => { loadFile(file.files[0]); file.value = ''; };
+  const drop = $('drop');
+  ['dragenter', 'dragover'].forEach(t => drop.addEventListener(t, ev => { ev.preventDefault(); drop.classList.add('over'); }));
+  ['dragleave', 'drop'].forEach(t => drop.addEventListener(t, ev => { ev.preventDefault(); drop.classList.remove('over'); }));
+  drop.addEventListener('drop', ev => loadFile(ev.dataTransfer.files[0]));
+  const onPaste = ev => {
+    const it = [...(ev.clipboardData?.items || [])].find(i => i.type.startsWith('image/'));
+    if (it) { ev.preventDefault(); loadFile(it.getAsFile()); }
+  };
+  document.addEventListener('paste', onPaste);
+
+  // ── strumenti
+  zoom.oninput = () => { z = parseFloat(zoom.value); draw(); };
+  enhBox.onchange = draw;
+  $('reset').onclick = () => { if (work) resetView(); };
+  $('rot').onclick = () => {
+    if (!work) return;
+    const r = document.createElement('canvas'); r.width = work.height; r.height = work.width;
+    const c = r.getContext('2d'); c.translate(r.width, 0); c.rotate(Math.PI / 2); c.drawImage(work, 0, 0);
+    work = r; resetView();
+  };
+
+  // ── trascinamento / pizzico / rotellina
+  const pts = new Map(); let lastDist = 0;
+  cv.addEventListener('pointerdown', ev => {
+    if (!hasNew) return;
+    cv.setPointerCapture(ev.pointerId); pts.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+    dragging = true; lastDist = 0;
+  });
+  cv.addEventListener('pointermove', ev => {
+    if (!pts.has(ev.pointerId)) return;
+    const prev = pts.get(ev.pointerId), k = W / cv.getBoundingClientRect().width;
+    pts.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+    if (pts.size === 1) {
+      const scale = cover * z;
+      cx -= (ev.clientX - prev.x) * k / scale; cy -= (ev.clientY - prev.y) * k / scale;
+    } else if (pts.size === 2) {
+      const [a, b] = [...pts.values()], dist = Math.hypot(a.x - b.x, a.y - b.y);
+      if (lastDist) { z = Math.min(4, Math.max(parseFloat(zoom.min), z * dist / lastDist)); zoom.value = z; }
+      lastDist = dist;
+    }
+    draw();
+  });
+  const end = ev => { pts.delete(ev.pointerId); lastDist = 0; if (!pts.size) { dragging = false; draw(); } };
+  cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
+  cv.addEventListener('wheel', ev => {
+    if (!hasNew) return; ev.preventDefault();
+    z = Math.min(4, Math.max(parseFloat(zoom.min), z * Math.exp(-ev.deltaY * 0.0015)));
+    zoom.value = z; draw();
+  }, { passive: false });
+
+  return {
+    hasNew: () => hasNew,
+    async export() { dragging = false; draw(); return encodeCanvas(cv); },
+    destroy() { document.removeEventListener('paste', onPaste); }
+  };
+}
