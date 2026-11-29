@@ -5,7 +5,7 @@
 //  Questi valori NON sono segreti: la sicurezza è nelle regole di firestore.rules.
 // ============================================================
 // Your web app's Firebase configuration
-const firebaseConfig = {
+export const firebaseConfig = {
   apiKey: "AIzaSyBcP9_eqpMBxAJdnj162i8yN0dTn8wcs0Y",
   authDomain: "games-fe034.firebaseapp.com",
   projectId: "games-fe034",
@@ -13,4 +13,3 @@ const firebaseConfig = {
   messagingSenderId: "329340866064",
   appId: "1:329340866064:web:1809ade646a134016f8495"
 };
-
