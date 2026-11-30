@@ -1102,3 +1102,6 @@ h1 {
   background: linear-gradient(135deg, var(--rb1), var(--rb2));
   color: var(--rbt);
 }
+
+/* Foto inquadrata nell'editor admin: stesso 4:3 dell'anteprima, nessun ritaglio aggiuntivo */
+.card img.img-fit { height: auto; aspect-ratio: 4 / 3; object-fit: cover; }
