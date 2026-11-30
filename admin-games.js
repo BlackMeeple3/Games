@@ -363,31 +363,32 @@ function createCropper(mount, { initial }) {
   const zoom = $('zoom'), enhBox = $('enh'), info = $('info');
 
   let work = null, iw = 0, ih = 0, cover = 1, z = 1, cx = 0, cy = 0;
-  let bg = '#1d2540', hasNew = false, dragging = false, infoTimer;
+  let bg = '#1d2540', loaded = false, dirty = false, fromExisting = false, dragging = false, infoTimer;
+  const touch = () => { dirty = true; };
 
-  // stato iniziale: foto esistente (sola anteprima) o vuoto
+  // Foto già salvata: si apre nello strumento, così si può inquadrare/zoomare/ruotare senza ricaricarla.
+  // Finché non tocchi nulla, al salvataggio resta identica.
   if (initial) {
     const im = new Image();
     im.onload = () => {
-      const k = Math.max(W / im.width, H / im.height);
-      ctx2.fillStyle = '#1d2540'; ctx2.fillRect(0, 0, W, H);
-      ctx2.drawImage(im, (W - im.width * k) / 2, (H - im.height * k) / 2, im.width * k, im.height * k);
-      $('hint').classList.add('hidden');
-      $('picklbl').textContent = 'Cambia foto';
-      info.textContent = 'Foto attuale · scegline una nuova per sostituirla';
+      setSource(im, true);
+      enhBox.checked = false;            // non alterare i colori se non lo chiedi tu
+      info.textContent = 'Foto attuale · sposta, zooma o ruota per ridimensionarla';
     };
     im.src = initial;
   } else {
     ctx2.fillStyle = '#1d2540'; ctx2.fillRect(0, 0, W, H);
   }
 
-  function setSource(bmp) {
-    const k = Math.min(1, 2000 / Math.max(bmp.width, bmp.height));
+  function setSource(bmp, existing = false) {
+    const bw = bmp.naturalWidth || bmp.width, bh = bmp.naturalHeight || bmp.height;
+    const k = Math.min(1, 2000 / Math.max(bw, bh));
     work = document.createElement('canvas');
-    work.width = Math.round(bmp.width * k); work.height = Math.round(bmp.height * k);
+    work.width = Math.round(bw * k); work.height = Math.round(bh * k);
     work.getContext('2d').drawImage(bmp, 0, 0, work.width, work.height);
     bmp.close?.();
-    hasNew = true;
+    fromExisting = existing;
+    if (!existing) { loaded = true; dirty = false; enhBox.checked = true; }
     $('hint').classList.add('hidden');
     $('tools').classList.remove('hidden');
     $('picklbl').textContent = 'Cambia foto';
@@ -399,7 +400,8 @@ function createCropper(mount, { initial }) {
     cover = Math.max(W / iw, H / ih);
     const contain = Math.min(W / iw, H / ih);
     zoom.min = (contain / cover).toFixed(2);
-    z = 1; zoom.value = 1; cx = iw / 2; cy = ih / 2;
+    z = (fromExisting && Math.abs(iw / ih - 4 / 3) > 0.05) ? parseFloat(zoom.min) : 1;
+    zoom.value = z; cx = iw / 2; cy = ih / 2;
     const t = document.createElement('canvas'); t.width = t.height = 1;
     const tc = t.getContext('2d'); tc.drawImage(work, 0, 0, 1, 1);
     const [r, g, b] = tc.getImageData(0, 0, 1, 1).data;
@@ -428,7 +430,7 @@ function createCropper(mount, { initial }) {
     if (enhBox.checked && !dragging) enhance();
     clearTimeout(infoTimer);
     infoTimer = setTimeout(async () => {
-      if (dragging) return;
+      if (dragging || (fromExisting && !dirty)) return;
       const o = await encodeCanvas(cv);
       info.textContent = `Foto pronta · ${o.type === 'image/webp' ? 'WebP' : 'JPEG'} · ${Math.round(o.bytes / 1024)} KB`;
     }, 350);
@@ -462,7 +464,7 @@ function createCropper(mount, { initial }) {
   // ── input: file, drag&drop, incolla
   const file = $('file');
   $('pick').onclick = () => file.click();
-  $('drop').addEventListener('click', ev => { if (!hasNew && ev.target.closest('[data-el=hint], canvas')) file.click(); });
+  $('drop').addEventListener('click', ev => { if (!work && ev.target.closest('[data-el=hint], canvas')) file.click(); });
   file.onchange = () => { loadFile(file.files[0]); file.value = ''; };
   const drop = $('drop');
   ['dragenter', 'dragover'].forEach(t => drop.addEventListener(t, ev => { ev.preventDefault(); drop.classList.add('over'); }));
@@ -475,20 +477,20 @@ function createCropper(mount, { initial }) {
   document.addEventListener('paste', onPaste);
 
   // ── strumenti
-  zoom.oninput = () => { z = parseFloat(zoom.value); draw(); };
-  enhBox.onchange = draw;
+  zoom.oninput = () => { z = parseFloat(zoom.value); touch(); draw(); };
+  enhBox.onchange = () => { touch(); draw(); };
   $('reset').onclick = () => { if (work) resetView(); };
   $('rot').onclick = () => {
     if (!work) return;
     const r = document.createElement('canvas'); r.width = work.height; r.height = work.width;
     const c = r.getContext('2d'); c.translate(r.width, 0); c.rotate(Math.PI / 2); c.drawImage(work, 0, 0);
-    work = r; resetView();
+    work = r; touch(); resetView();
   };
 
   // ── trascinamento / pizzico / rotellina
   const pts = new Map(); let lastDist = 0;
   cv.addEventListener('pointerdown', ev => {
-    if (!hasNew) return;
+    if (!work) return;
     cv.setPointerCapture(ev.pointerId); pts.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
     dragging = true; lastDist = 0;
   });
@@ -496,6 +498,7 @@ function createCropper(mount, { initial }) {
     if (!pts.has(ev.pointerId)) return;
     const prev = pts.get(ev.pointerId), k = W / cv.getBoundingClientRect().width;
     pts.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+    touch();
     if (pts.size === 1) {
       const scale = cover * z;
       cx -= (ev.clientX - prev.x) * k / scale; cy -= (ev.clientY - prev.y) * k / scale;
@@ -509,13 +512,13 @@ function createCropper(mount, { initial }) {
   const end = ev => { pts.delete(ev.pointerId); lastDist = 0; if (!pts.size) { dragging = false; draw(); } };
   cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
   cv.addEventListener('wheel', ev => {
-    if (!hasNew) return; ev.preventDefault();
+    if (!work) return; ev.preventDefault(); touch();
     z = Math.min(4, Math.max(parseFloat(zoom.min), z * Math.exp(-ev.deltaY * 0.0015)));
     zoom.value = z; draw();
   }, { passive: false });
 
   return {
-    hasNew: () => hasNew,
+    hasNew: () => loaded || dirty,
     async export() { dragging = false; draw(); return encodeCanvas(cv); },
     destroy() { document.removeEventListener('paste', onPaste); }
   };
