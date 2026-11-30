@@ -50,6 +50,7 @@ export function renderGameList(ctx) {
       <div class="ad-gbody">
         <b>${esc(g.name)}</b>
         <small>👥 ${g.players?.min}-${g.players?.max} · ⏱ ${g.time?.min}-${g.time?.max}' · ⚖ ${g.difficulty}/5 · ${esc(g.macroCategory)}</small>
+        ${g.ribbon ? `<small>🎀 ${esc(g.ribbon)}</small>` : ''}
         ${!g.image ? '<small class="ad-warn">Manca la foto: non è visibile nel sito</small>' : g.hidden ? '<small class="ad-warn">Nascosto dal sito</small>' : ''}
       </div>
       <div class="ad-gact">
@@ -67,7 +68,7 @@ function defaults(ctx) {
   const cats = categories(ctx);
   return {
     name: '', description: '', image: '', players: { min: 2, max: 4 }, time: { min: 30, max: 60 },
-    tags: [], macroCategory: cats[0], difficulty: 2, pdfLink: '', hidden: false
+    tags: [], macroCategory: cats[0], difficulty: 2, pdfLink: '', hidden: false, ribbon: '', ribbonColor: 'gold'
   };
 }
 function categories(ctx) {
@@ -129,6 +130,18 @@ function editorHTML(ctx) {
       </label>
       <div class="ad-chips" id="adTagSug">${topTags(ctx, g.tags || []).map(t => `<button type="button" class="ad-chip" data-act="g-tag" data-tag="${esc(t)}">+ ${esc(t)}</button>`).join('')}</div>
 
+      <div class="ad-lbl">🎀 Fascia in evidenza <small class="ad-muted">(facoltativa: appare sulla copertina)</small>
+        <input class="ad-input" name="ribbon" maxlength="40" value="${esc(g.ribbon || '')}" placeholder="Es. Consigliato per principianti">
+        <div class="ad-seg ad-colors" id="adRibColor">
+          ${[['gold', 'Oro'], ['green', 'Verde'], ['red', 'Rosso'], ['blue', 'Blu']].map(([k, n]) => `<label data-c="${k}"><input type="radio" name="ribc" value="${k}"${(g.ribbonColor || 'gold') === k ? ' checked' : ''}><span>${n}</span></label>`).join('')}
+        </div>
+        <div class="ad-chips">
+          ${[['Consigliato per principianti', 'green'], ['Per esperti', 'red'], ['Novità', 'gold'], ['Ottimo in due', 'blue'], ['Da provare', 'gold'], ['Classicone', 'blue']]
+            .map(([t, c]) => `<button type="button" class="ad-chip" data-act="g-rib" data-text="${esc(t)}" data-color="${c}">${esc(t)}</button>`).join('')}
+        </div>
+        <div class="ad-rib-prev" id="adRibPrev"></div>
+      </div>
+
       <label class="ad-lbl">Regolamento <small class="ad-muted">(link a un sito o al PDF su GitHub, es. games/regole.pdf)</small>
         <input class="ad-input" name="pdf" type="text" value="${esc(g.pdfLink || '')}" placeholder="https://…">
       </label>
@@ -178,7 +191,19 @@ export function mountEditor(ctx) {
     document.getElementById('adDiffHint').textContent =
       `${DIFF_HINT[r.value]} · il sito considera “facili” i giochi fino a 2`;
   });
+  form.elements.ribbon.addEventListener('input', () => updateRibbonPreview());
+  form.querySelectorAll('input[name=ribc]').forEach(r => r.onchange = () => updateRibbonPreview());
+  updateRibbonPreview();
   form.onsubmit = ev => { ev.preventDefault(); saveGame(ctx); };
+}
+
+function updateRibbonPreview() {
+  const f = document.getElementById('adGForm')?.elements, box = document.getElementById('adRibPrev');
+  if (!f || !box) return;
+  const t = f.ribbon.value.trim();
+  const color = document.querySelector('#adRibColor input:checked')?.value || 'gold';
+  box.classList.toggle('empty', !t);
+  box.innerHTML = t ? `<div class="game-ribbon ribbon-${color}"><span>${esc(t)}</span></div>` : '';
 }
 
 export function unmountEditor(ctx) {
@@ -198,6 +223,8 @@ function readForm(ctx) {
     difficulty: parseInt(document.querySelector('#adDiff input:checked')?.value ?? '2', 10),
     tags: [...new Set(f.tags.value.split(',').map(t => t.trim().toLowerCase()).filter(Boolean))],
     pdfLink: f.pdf.value.trim().replace(/^\/+(?=games\/)/, ''),
+    ribbon: f.ribbon.value.trim(),
+    ribbonColor: document.querySelector('#adRibColor input:checked')?.value || 'gold',
     hidden: !f.visible.checked
   };
 }
@@ -228,6 +255,7 @@ async function saveGame(ctx) {
       updatedAt: fs.serverTimestamp()
     };
     if (!d.pdfLink) data.pdfLink = fs.deleteField();
+    if (!d.ribbon) { data.ribbon = fs.deleteField(); data.ribbonColor = fs.deleteField(); }
     if (e.crop.hasNew()) {
       const out = await e.crop.export();
       data.image = out.dataUrl;
@@ -273,6 +301,13 @@ export async function onGameAction(ctx, act, el) {
       inp.value = inp.value.trim().replace(/,$/, '');
       inp.value += (inp.value ? ', ' : '') + el.dataset.tag;
       el.remove();
+      return true;
+    }
+    case 'g-rib': {
+      const f = document.getElementById('adGForm').elements;
+      f.ribbon.value = el.dataset.text;
+      const r = document.querySelector(`#adRibColor input[value="${el.dataset.color}"]`); if (r) r.checked = true;
+      updateRibbonPreview();
       return true;
     }
     case 'g-gen': {

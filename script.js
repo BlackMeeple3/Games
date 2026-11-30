@@ -53,6 +53,7 @@ function showPopup(game) {
 
   popupText.innerHTML = `
     <h3>${esc(game.name)}</h3>
+    ${game.ribbon ? `<div class="popup-section"><span class="popup-note ribbon-${esc(game.ribbonColor || 'gold')}">${esc(game.ribbon)}</span></div>` : ''}
     <div class="popup-section">
       <span class="popup-label">Giocatori:</span> ${game.players.min}-${game.players.max}
     </div>
@@ -451,6 +452,7 @@ function renderGame(game) {
   const difficultyClass = game.difficulty < 3 ? 'easy' : 'hard';
   div.innerHTML = `
     <img src="${game.image}" alt="${esc(game.name)}" class="${esc(game.imageClass || '')}" loading="lazy" decoding="async">
+    ${game.ribbon ? `<div class="game-ribbon ribbon-${esc(game.ribbonColor || 'gold')}"><span>${esc(game.ribbon)}</span></div>` : ''}
     <div class="game-icons">
       <div class="game-icon">👥 ${game.players.min}-${game.players.max}</div>
       <div class="game-icon">⏱️ ${game.time.min}-${game.time.max}'</div>
