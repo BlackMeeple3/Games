@@ -259,7 +259,7 @@ async function saveGame(ctx) {
     if (e.crop.hasNew()) {
       const out = await e.crop.export();
       data.image = out.dataUrl;
-      data.imageClass = fs.deleteField();   // la nuova foto è già inquadrata 4:3
+      data.imageClass = 'img-fit';   // inquadrata 4:3 nell'editor: la card la mostra intera, senza altri tagli
     }
     const ref = e.id ? fs.doc(db, 'games', e.id) : fs.doc(fs.collection(db, 'games'));
     await fs.setDoc(ref, data, { merge: true });
