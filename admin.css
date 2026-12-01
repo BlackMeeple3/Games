@@ -251,10 +251,10 @@ select.ad-input { width: auto; }
 .ad-stickybar .primary { flex: 1; max-width: 280px; }
 
 /* ── Ritaglio foto ───────────────────────────────────────── */
-.ad-crop { max-width: 520px; margin: 0 auto; }
+.ad-crop { max-width: 420px; margin: 0 auto; }
 .ad-drop {
   position: relative; border-radius: 14px; overflow: hidden; border: 2.5px dashed #b9b08a;
-  background: #1d2540; cursor: pointer; aspect-ratio: 4 / 3;
+  background: #1d2540; cursor: pointer; aspect-ratio: 339 / 360;
 }
 .ad-drop.over { border-color: var(--ad-blue); box-shadow: 0 0 0 4px rgba(59, 91, 167, .25); }
 .ad-drop canvas { width: 100%; height: 100%; display: block; touch-action: none; }
@@ -331,17 +331,10 @@ select.ad-input { width: auto; }
 .ad-rib-prev .game-ribbon { top: 8px; }
 .ad-rib-prev:empty::after, .ad-rib-prev.empty::after { content: 'Anteprima della fascia'; color: #8e98c4; font-size: 12px; position: absolute; left: 12px; top: 12px; }
 
-/* guida: la barra con giocatori/tempo/difficoltà copre il fondo della foto nel sito */
-.ad-crop-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 20%; pointer-events: none;
-  background: rgba(0,0,0,.45); border-top: 1.5px dashed rgba(255,255,255,.75);
-  display: flex; align-items: center; justify-content: center; }
-.ad-crop-bar span { color: #fff; font-size: 11px; letter-spacing: .03em; opacity: .9; }
-.ad-drop:has([data-el=hint]:not(.hidden)) .ad-crop-bar { display: none; }
-
-/* anteprima identica alla card del sito */
+/* anteprima identica alla card del sito sul telefono (stessa larghezza ≈ 170px, stessa barra) */
 .ad-cardprev-wrap { margin-top: 14px; }
-.ad-cardprev { position: relative; width: 200px; margin-top: 6px; border-radius: 16px; overflow: hidden; box-shadow: 0 2px 6px rgba(0,0,0,.2); }
-.ad-cardprev canvas { width: 100%; aspect-ratio: 4 / 3; height: auto; display: block; }
-.ad-cardprev .game-icons { padding: 6px 4px; }
-.ad-cardprev .game-icon, .ad-cardprev .difficulty-icon { font-size: 11px; }
-.ad-crop-bar { display: none !important; }
+.ad-cardprev { position: relative; width: 170px; margin-top: 6px; border-radius: 16px; box-shadow: 0 2px 6px rgba(0,0,0,.2); }
+.ad-cardprev canvas { width: 100%; height: auto; display: block; border-radius: 16px; }
+
+.ad-shape { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 13px; font-weight: 600; width: 100%; }
+.ad-shape .ad-btn.on { background: var(--ad-navy); color: var(--ad-gold); border-color: var(--ad-navy); }
