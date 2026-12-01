@@ -338,6 +338,7 @@ function createCropper(mount, { initial }) {
     <div class="ad-crop">
       <div class="ad-drop" data-el="drop">
         <canvas width="${W}" height="${H}"></canvas>
+        <div class="ad-crop-bar" title="Nel sito questa fascia è coperta dalla barra giocatori/tempo/difficoltà"><span>coperto dalla barra nel sito</span></div>
         <div class="ad-drop-hint" data-el="hint">
           <div class="ad-drop-ico">📷</div>
           <b>Scatta o scegli una foto</b>
@@ -352,7 +353,14 @@ function createCropper(mount, { initial }) {
       </div>
       <div class="ad-crop-row">
         <button type="button" class="ad-btn ghost small" data-el="pick">📁 <span data-el="picklbl">Scegli foto</span></button>
-        <span class="ad-muted" data-el="info">Trascina per spostare · pizzica o usa lo zoom</span>
+        <span class="ad-muted" data-el="info">Due dita: sposta, zooma e ruota la foto</span>
+      </div>
+      <div class="ad-cardprev-wrap">
+        <div class="ad-muted">Così appare nel sito:</div>
+        <div class="ad-cardprev">
+          <canvas width="320" height="240" data-el="pv"></canvas>
+          <div class="game-icons"><div class="game-icon">👥 1-4</div><div class="game-icon">⏱️ 20-40'</div><div class="difficulty-icon easy">⚖️ 2/5</div></div>
+        </div>
       </div>
       <input type="file" accept="image/*" hidden data-el="file">
     </div>`;
@@ -361,9 +369,10 @@ function createCropper(mount, { initial }) {
   const cv = mount.querySelector('canvas');
   const ctx2 = cv.getContext('2d', { willReadFrequently: true });
   const zoom = $('zoom'), enhBox = $('enh'), info = $('info');
+  const pv = $('pv'), pvCtx = pv.getContext('2d');
 
-  let work = null, iw = 0, ih = 0, cover = 1, z = 1, cx = 0, cy = 0;
-  let bg = '#1d2540', loaded = false, dirty = false, fromExisting = false, dragging = false, infoTimer;
+  let work = null, iw = 0, ih = 0, cover = 1, z = 1, cx = 0, cy = 0, ang = 0;
+  let fitZ = 1, bg = '#1d2540', loaded = false, dirty = false, fromExisting = false, dragging = false, infoTimer;
   const touch = () => { dirty = true; };
 
   // Foto già salvata: si apre nello strumento, così si può inquadrare/zoomare/ruotare senza ricaricarla.
@@ -373,7 +382,7 @@ function createCropper(mount, { initial }) {
     im.onload = () => {
       setSource(im, true);
       enhBox.checked = false;            // non alterare i colori se non lo chiedi tu
-      info.textContent = 'Foto attuale · sposta, zooma o ruota per ridimensionarla';
+      info.textContent = 'Foto attuale · due dita per spostare, zoomare e ruotare';
     };
     im.src = initial;
   } else {
@@ -399,9 +408,10 @@ function createCropper(mount, { initial }) {
     iw = work.width; ih = work.height;
     cover = Math.max(W / iw, H / ih);
     const contain = Math.min(W / iw, H / ih);
-    zoom.min = (contain / cover).toFixed(2);
-    z = (fromExisting && Math.abs(iw / ih - 4 / 3) > 0.05) ? parseFloat(zoom.min) : 1;
-    zoom.value = z; cx = iw / 2; cy = ih / 2;
+    fitZ = contain / cover;
+    zoom.min = Math.min(0.3, fitZ * 0.5).toFixed(2);
+    z = (fromExisting && Math.abs(iw / ih - 4 / 3) > 0.05) ? fitZ : 1;
+    zoom.value = z; cx = iw / 2; cy = ih / 2; ang = 0;
     const t = document.createElement('canvas'); t.width = t.height = 1;
     const tc = t.getContext('2d'); tc.drawImage(work, 0, 0, 1, 1);
     const [r, g, b] = tc.getImageData(0, 0, 1, 1).data;
@@ -409,25 +419,18 @@ function createCropper(mount, { initial }) {
     draw();
   }
 
-  function clamp() {
-    const scale = cover * z, vw = W / scale, vh = H / scale;
-    cx = vw >= iw ? iw / 2 : Math.min(Math.max(cx, vw / 2), iw - vw / 2);
-    cy = vh >= ih ? ih / 2 : Math.min(Math.max(cy, vh / 2), ih - vh / 2);
-  }
-
+  // Vista libera: centro (cx,cy) in coordinate foto, zoom z, angolo ang. Anteprima = esportazione.
   function draw() {
     if (!work) return;
-    clamp();
-    const scale = cover * z, vw = W / scale, vh = H / scale;
+    const s = cover * z;
+    ctx2.setTransform(1, 0, 0, 1, 0, 0);
     ctx2.fillStyle = bg; ctx2.fillRect(0, 0, W, H);
-    let sx = cx - vw / 2, sy = cy - vh / 2, sw = vw, sh = vh, dx = 0, dy = 0, dw = W, dh = H;
-    if (vw >= iw) { sx = 0; sw = iw; dw = iw * scale; dx = (W - dw) / 2; }
-    if (vh >= ih) { sy = 0; sh = ih; dh = ih * scale; dy = (H - dh) / 2; }
-    sx = Math.max(0, sx); sy = Math.max(0, sy);
-    sw = Math.min(sw, iw - sx); sh = Math.min(sh, ih - sy);
     ctx2.imageSmoothingQuality = 'high';
-    ctx2.drawImage(work, sx, sy, sw, sh, dx, dy, dw, dh);
+    ctx2.translate(W / 2, H / 2); ctx2.rotate(ang); ctx2.scale(s, s); ctx2.translate(-cx, -cy);
+    ctx2.drawImage(work, 0, 0);
+    ctx2.setTransform(1, 0, 0, 1, 0, 0);
     if (enhBox.checked && !dragging) enhance();
+    pvCtx.drawImage(cv, 0, 0, pv.width, pv.height);
     clearTimeout(infoTimer);
     infoTimer = setTimeout(async () => {
       if (dragging || (fromExisting && !dirty)) return;
@@ -480,40 +483,58 @@ function createCropper(mount, { initial }) {
   zoom.oninput = () => { z = parseFloat(zoom.value); touch(); draw(); };
   enhBox.onchange = () => { touch(); draw(); };
   $('reset').onclick = () => { if (work) resetView(); };
-  $('rot').onclick = () => {
-    if (!work) return;
-    const r = document.createElement('canvas'); r.width = work.height; r.height = work.width;
-    const c = r.getContext('2d'); c.translate(r.width, 0); c.rotate(Math.PI / 2); c.drawImage(work, 0, 0);
-    work = r; touch(); resetView();
-  };
+  $('rot').onclick = () => { if (!work) return; ang += Math.PI / 2; touch(); draw(); };
 
-  // ── trascinamento / pizzico / rotellina
-  const pts = new Map(); let lastDist = 0;
+  // ── gesti: 1 dito sposta; 2 dita spostano + zoomano + ruotano insieme (come le mappe)
+  const pts = new Map(); let prevPair = null;
+  const cpos = ev => { const r = cv.getBoundingClientRect(), k = W / r.width; return { x: (ev.clientX - r.left) * k, y: (ev.clientY - r.top) * k }; };
+  const pairOf = () => {
+    const [a, b] = [...pts.values()];
+    return { mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2, d: Math.hypot(a.x - b.x, a.y - b.y) || 1, t: Math.atan2(b.y - a.y, b.x - a.x) };
+  };
+  // punto della foto che sta sotto il punto-schermo (px,py)
+  const toImg = (px, py, s, a) => {
+    const dx = (px - W / 2) / s, dy = (py - H / 2) / s, c = Math.cos(a), n = Math.sin(a);
+    return { x: cx + dx * c + dy * n, y: cy - dx * n + dy * c };
+  };
   cv.addEventListener('pointerdown', ev => {
     if (!work) return;
-    cv.setPointerCapture(ev.pointerId); pts.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
-    dragging = true; lastDist = 0;
+    cv.setPointerCapture(ev.pointerId); pts.set(ev.pointerId, cpos(ev));
+    dragging = true; prevPair = pts.size === 2 ? pairOf() : null;
   });
   cv.addEventListener('pointermove', ev => {
     if (!pts.has(ev.pointerId)) return;
-    const prev = pts.get(ev.pointerId), k = W / cv.getBoundingClientRect().width;
-    pts.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+    const prev = pts.get(ev.pointerId), cur = cpos(ev);
+    pts.set(ev.pointerId, cur);
     touch();
+    const s = cover * z, c = Math.cos(ang), n = Math.sin(ang);
     if (pts.size === 1) {
-      const scale = cover * z;
-      cx -= (ev.clientX - prev.x) * k / scale; cy -= (ev.clientY - prev.y) * k / scale;
+      const dx = cur.x - prev.x, dy = cur.y - prev.y;
+      cx -= (dx * c + dy * n) / s; cy -= (-dx * n + dy * c) / s;
     } else if (pts.size === 2) {
-      const [a, b] = [...pts.values()], dist = Math.hypot(a.x - b.x, a.y - b.y);
-      if (lastDist) { z = Math.min(4, Math.max(parseFloat(zoom.min), z * dist / lastDist)); zoom.value = z; }
-      lastDist = dist;
+      const p = pairOf();
+      if (prevPair) {
+        const anchor = toImg(prevPair.mx, prevPair.my, s, ang);          // punto foto sotto le dita prima
+        z = Math.min(4, Math.max(parseFloat(zoom.min), z * p.d / prevPair.d));
+        ang += p.t - prevPair.t;
+        const s2 = cover * z, c2 = Math.cos(ang), n2 = Math.sin(ang);
+        const dx = (p.mx - W / 2) / s2, dy = (p.my - H / 2) / s2;       // ...e rimettilo sotto le dita ora
+        cx = anchor.x - (dx * c2 + dy * n2); cy = anchor.y - (-dx * n2 + dy * c2);
+        zoom.value = z;
+      }
+      prevPair = p;
     }
     draw();
   });
-  const end = ev => { pts.delete(ev.pointerId); lastDist = 0; if (!pts.size) { dragging = false; draw(); } };
+  const end = ev => {
+    pts.delete(ev.pointerId); prevPair = pts.size === 2 ? pairOf() : null;
+    if (!pts.size) { dragging = false; draw(); }
+  };
   cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
   cv.addEventListener('wheel', ev => {
     if (!work) return; ev.preventDefault(); touch();
-    z = Math.min(4, Math.max(parseFloat(zoom.min), z * Math.exp(-ev.deltaY * 0.0015)));
+    if (ev.shiftKey) ang += ev.deltaY * 0.002;
+    else z = Math.min(4, Math.max(parseFloat(zoom.min), z * Math.exp(-ev.deltaY * 0.0015)));
     zoom.value = z; draw();
   }, { passive: false });
 
