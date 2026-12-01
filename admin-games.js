@@ -178,7 +178,7 @@ export function mountEditor(ctx) {
   const form = document.getElementById('adGForm');
   if (!e || !form) return;
 
-  const crop = createCropper(document.getElementById('adCrop'), { initial: e.game.image });
+  const crop = createCropper(document.getElementById('adCrop'), { initial: e.game.image, initialClass: e.game.imageClass || '' });
   e.crop = crop;
 
   const catSel = form.elements.cat;
@@ -259,7 +259,8 @@ async function saveGame(ctx) {
     if (e.crop.hasNew()) {
       const out = await e.crop.export();
       data.image = out.dataUrl;
-      data.imageClass = 'img-fit';   // inquadrata 4:3 nell'editor: la card la mostra intera, senza altri tagli
+      const cls = e.crop.imageClass();      // formato card scelto ('' = standard)
+      data.imageClass = cls || fs.deleteField();
     }
     const ref = e.id ? fs.doc(db, 'games', e.id) : fs.doc(fs.collection(db, 'games'));
     await fs.setDoc(ref, data, { merge: true });
@@ -330,15 +331,27 @@ export function onGameInput(ctx, el) {
 }
 
 // ────────────────────────────────────────────────────────────
-//  CROPPER — ritaglio 4:3, zoom, rotazione, "migliora luce"
+//  CROPPER — ritaglio quadrato (= card sul telefono), zoom, rotazione, "migliora luce"
 // ────────────────────────────────────────────────────────────
-function createCropper(mount, { initial }) {
-  const W = 640, H = 480;
+// Formati della card SUL TELEFONO (devono restare uguali a style.css, @media max-width: 600px).
+// Sono le proporzioni che il sito ha sempre avuto: 180px di altezza (standard) e 140px ("img-horizontal").
+const SHAPES = {
+  std: { label: '▯ Standard', cls: '', ratio: 339 / 360 },
+  low: { label: '▭ Bassa', cls: 'img-horizontal', ratio: 339 / 280 }
+};
+// L'adattamento automatico che il sito applica già alle foto (classi in style.css)
+const FOCUS_Y = { 'img-soft-cover': 0.3, 'img-focus-top': 0, 'img-focus-bottom': 1 };
+
+function createCropper(mount, { initial, initialClass = '' }) {
+  let shape = initialClass === 'img-horizontal' ? 'low' : 'std';
+  let focusY = FOCUS_Y[initialClass] ?? 0.5;
+  let fitMode = initialClass === 'img-contain' || initialClass === 'img-square';
+  const W = 678;
+  let H = Math.round(W / SHAPES[shape].ratio);
   mount.innerHTML = `
     <div class="ad-crop">
       <div class="ad-drop" data-el="drop">
         <canvas width="${W}" height="${H}"></canvas>
-        <div class="ad-crop-bar" title="Nel sito questa fascia è coperta dalla barra giocatori/tempo/difficoltà"><span>coperto dalla barra nel sito</span></div>
         <div class="ad-drop-hint" data-el="hint">
           <div class="ad-drop-ico">📷</div>
           <b>Scatta o scegli una foto</b>
@@ -349,6 +362,9 @@ function createCropper(mount, { initial }) {
         <label class="ad-zoom">🔍 <input type="range" min="1" max="4" step="0.01" value="1" data-el="zoom"></label>
         <button type="button" class="ad-btn ghost small" data-el="rot">⟳ Ruota</button>
         <button type="button" class="ad-btn ghost small" data-el="reset">⤢ Adatta</button>
+        <div class="ad-shape" data-el="shape">Formato card:
+          ${Object.entries(SHAPES).map(([k, s]) => `<button type="button" class="ad-btn ghost small" data-shape="${k}">${s.label}</button>`).join('')}
+        </div>
         <label class="ad-chk"><input type="checkbox" data-el="enh" checked> ✨ Migliora luce</label>
       </div>
       <div class="ad-crop-row">
@@ -356,9 +372,9 @@ function createCropper(mount, { initial }) {
         <span class="ad-muted" data-el="info">Due dita: sposta, zooma e ruota la foto</span>
       </div>
       <div class="ad-cardprev-wrap">
-        <div class="ad-muted">Così appare nel sito:</div>
+        <div class="ad-muted">Così appare sul telefono:</div>
         <div class="ad-cardprev">
-          <canvas width="320" height="240" data-el="pv"></canvas>
+          <canvas width="340" height="340" data-el="pv"></canvas>
           <div class="game-icons"><div class="game-icon">👥 1-4</div><div class="game-icon">⏱️ 20-40'</div><div class="difficulty-icon easy">⚖️ 2/5</div></div>
         </div>
       </div>
@@ -371,9 +387,25 @@ function createCropper(mount, { initial }) {
   const zoom = $('zoom'), enhBox = $('enh'), info = $('info');
   const pv = $('pv'), pvCtx = pv.getContext('2d');
 
+  function applyShape() {
+    H = Math.round(W / SHAPES[shape].ratio);
+    cv.height = H;
+    $('drop').style.aspectRatio = `${W} / ${H}`;
+    pv.height = Math.round(pv.width * H / W);
+    pv.style.aspectRatio = `${W} / ${H}`;
+    mount.querySelectorAll('[data-shape]').forEach(b => b.classList.toggle('on', b.dataset.shape === shape));
+    if (work) { cover = Math.max(W / iw, H / ih); fitZ = Math.min(W / iw, H / ih) / cover; draw(); }
+    else { ctx2.fillStyle = '#1d2540'; ctx2.fillRect(0, 0, W, H); }
+  }
+
   let work = null, iw = 0, ih = 0, cover = 1, z = 1, cx = 0, cy = 0, ang = 0;
   let fitZ = 1, bg = '#1d2540', loaded = false, dirty = false, fromExisting = false, dragging = false, infoTimer;
   const touch = () => { dirty = true; };
+  applyShape();
+  mount.querySelectorAll('[data-shape]').forEach(b => b.onclick = () => {
+    if (b.dataset.shape === shape) return;
+    shape = b.dataset.shape; touch(); applyShape();
+  });
 
   // Foto già salvata: si apre nello strumento, così si può inquadrare/zoomare/ruotare senza ricaricarla.
   // Finché non tocchi nulla, al salvataggio resta identica.
@@ -397,7 +429,7 @@ function createCropper(mount, { initial }) {
     work.getContext('2d').drawImage(bmp, 0, 0, work.width, work.height);
     bmp.close?.();
     fromExisting = existing;
-    if (!existing) { loaded = true; dirty = false; enhBox.checked = true; }
+    if (!existing) { loaded = true; dirty = false; enhBox.checked = true; focusY = 0.5; fitMode = false; }
     $('hint').classList.add('hidden');
     $('tools').classList.remove('hidden');
     $('picklbl').textContent = 'Cambia foto';
@@ -410,8 +442,11 @@ function createCropper(mount, { initial }) {
     const contain = Math.min(W / iw, H / ih);
     fitZ = contain / cover;
     zoom.min = Math.min(0.3, fitZ * 0.5).toFixed(2);
-    z = (fromExisting && Math.abs(iw / ih - 4 / 3) > 0.05) ? fitZ : 1;
-    zoom.value = z; cx = iw / 2; cy = ih / 2; ang = 0;
+    // Parte esattamente come il sito mostra la foto: object-fit cover (o contain) + object-position
+    z = fitMode ? fitZ : 1;
+    zoom.value = z; cx = iw / 2; ang = 0;
+    const vh = H / (cover * z);
+    cy = vh < ih ? vh / 2 + focusY * (ih - vh) : ih / 2;
     const t = document.createElement('canvas'); t.width = t.height = 1;
     const tc = t.getContext('2d'); tc.drawImage(work, 0, 0, 1, 1);
     const [r, g, b] = tc.getImageData(0, 0, 1, 1).data;
@@ -540,6 +575,7 @@ function createCropper(mount, { initial }) {
 
   return {
     hasNew: () => loaded || dirty,
+    imageClass: () => SHAPES[shape].cls,
     async export() { dragging = false; draw(); return encodeCanvas(cv); },
     destroy() { document.removeEventListener('paste', onPaste); }
   };
