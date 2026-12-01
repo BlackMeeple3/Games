@@ -475,13 +475,6 @@ function renderGame(game) {
     <div class="info-icon">ℹ️</div>
   `;
 
-  // Foto già 4:3 (salvata dall'editor) e senza classe: mostrala intera, come in anteprima
-  const im = div.querySelector('img');
-  if (!game.imageClass) {
-    const fit = () => { if (Math.abs(im.naturalWidth / im.naturalHeight - 4 / 3) < 0.02) im.classList.add('img-fit'); };
-    im.complete && im.naturalWidth ? fit() : im.addEventListener('load', fit, { once: true });
-  }
-
   div.onclick = (e) => {
     if (e.target.classList.contains('info-icon')) return;
     if (selected.includes(game.id)) {
