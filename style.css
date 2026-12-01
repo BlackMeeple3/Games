@@ -1048,6 +1048,11 @@ h1 {
 
 @media (max-width: 600px) {
   #grid { grid-template-columns: repeat(2, 1fr); }
+  /* Sul telefono la foto ha proporzioni fisse (uguali ai 180px / 140px di sempre su un iPhone):
+     così l'anteprima dell'editor admin è identica alla card. */
+  .card img { height: auto; aspect-ratio: 339 / 360; }
+  .card img.img-horizontal { height: auto; aspect-ratio: 339 / 280; }
+  .card img.img-vertical { height: auto; aspect-ratio: 339 / 440; }
   .name-buttons-grid { grid-template-columns: repeat(2, 1fr); }
 }
 
@@ -1103,8 +1108,6 @@ h1 {
   color: var(--rbt);
 }
 
-/* Foto inquadrata nell'editor admin: stesso 4:3 dell'anteprima, nessun ritaglio aggiuntivo */
-.card img.img-fit { height: auto; aspect-ratio: 4 / 3; object-fit: cover; }
 
 /* Ricerca */
 #searchBox { position: relative; max-width: 520px; margin: 0 auto 14px; padding: 0 16px; box-sizing: border-box; }
