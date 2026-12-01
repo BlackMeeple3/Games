@@ -351,6 +351,7 @@ function toggleTimeFilter(val, activeBtn, otherBtn) {
 
 // Reset completo filtri + ordinamento
 function resetAllFilters() {
+  searchQuery = ''; const si = document.getElementById('searchInput'); if (si) si.value = ''; const sc = document.getElementById('searchClear'); if (sc) sc.hidden = true;
   activeFilters = { playersRange: null, difficulty: null, time: null };
   activeSortOrder = 'default';
   document.querySelectorAll(
@@ -373,9 +374,22 @@ function applyFilters() {
 }
 
 // --- 8️⃣ RENDERING GIOCHI ---
+const norm = t => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+let searchQuery = '';
+
 function renderGames() {
   grid.innerHTML = '';
   let filtered = [...games];
+
+  // Ricerca testuale (nome, categoria, tag; senza accenti/maiuscole)
+  const q = norm(searchQuery);
+  if (q) {
+    const words = q.split(' ');
+    filtered = filtered.filter(g => {
+      const hay = norm([g.name, g.macroCategory, ...(g.tags || [])].join(' '));
+      return words.every(w => hay.includes(w));
+    });
+  }
 
   // Filtro giocatori per range
   if (activeFilters.playersRange) {
@@ -423,7 +437,7 @@ function renderGames() {
   if (filtered.length === 0) {
     const empty = document.createElement('div');
     empty.style.cssText = 'grid-column:1/-1;text-align:center;padding:40px;color:rgba(255,255,255,0.6);font-size:1.1rem;';
-    empty.textContent = games.length ? 'Nessun gioco corrisponde ai filtri selezionati.' : 'Il catalogo è ancora vuoto.';
+    empty.textContent = games.length ? (q ? 'Nessun gioco trovato per “' + searchQuery.trim() + '”.' : 'Nessun gioco corrisponde ai filtri selezionati.') : 'Il catalogo è ancora vuoto.';
     grid.appendChild(empty);
     return;
   }
@@ -697,3 +711,18 @@ function createDiceLauncher() {
 }
 
 createDiceLauncher();
+
+
+// ── Barra di ricerca ──
+(() => {
+  const input = document.getElementById('searchInput'), clr = document.getElementById('searchClear');
+  if (!input) return;
+  let t;
+  input.addEventListener('input', () => {
+    clr.hidden = !input.value;
+    clearTimeout(t);
+    t = setTimeout(() => { searchQuery = input.value; renderGames(); }, 120);
+  });
+  input.addEventListener('keydown', e => { if (e.key === 'Enter') input.blur(); });
+  clr.addEventListener('click', () => { input.value = ''; clr.hidden = true; searchQuery = ''; renderGames(); input.focus(); });
+})();
