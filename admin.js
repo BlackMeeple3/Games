@@ -272,6 +272,7 @@ async function onCore(act, el) {
       const v = S.votes.find(x => x.id === el.dataset.id);
       if (await askConfirm(`Cancellare il voto di <b>${esc(v.name)}</b>?`, { okText: 'Cancella', danger: true })) {
         await fs.deleteDoc(fs.doc(db, 'votes', v.id)); toast('Voto cancellato');
+        fs.deleteDoc(fs.doc(db, 'voters', v.id)).catch(() => {});   // il nome torna tra i pulsanti
       }
       return true;
     }
@@ -357,6 +358,10 @@ async function deleteVotes(ids) {
     const b = fs.writeBatch(db);
     part.forEach(id => b.delete(fs.doc(db, 'votes', id)));
     await b.commit();
+    // stessi id nell'elenco pubblico "ha votato" (a parte: se le regole sono vecchie non blocca nulla)
+    const v = fs.writeBatch(db);
+    part.forEach(id => v.delete(fs.doc(db, 'voters', id)));
+    await v.commit().catch(() => {});
   }
 }
 
