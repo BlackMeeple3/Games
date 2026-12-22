@@ -1,5 +1,5 @@
 // --- 1️⃣ Dati: Firestore (vedi db.js) ---
-import { watchGames, watchActivePoll, submitVote, isConfigured } from './db.js';
+import { watchGames, watchActivePoll, watchVoters, submitVote, slugName, isConfigured } from './db.js';
 
 // Lista finale usata da tutto il codice: arriva in tempo reale da Firestore
 let games = [];
@@ -126,7 +126,15 @@ function loadGames() {
     if (!firstPaintDone) { firstPaintDone = true; hideLoadingScreen(); }
   });
 
-  watchActivePoll(p => { activePoll = p; });
+  watchActivePoll(p => {
+    activePoll = p;
+    // Nomi già usati in QUESTO sondaggio: al cambio di sondaggio la lista riparte da zero
+    const id = p && p.status === 'open' ? p.id : null;
+    if (id === votersPollId) return;
+    if (unsubVoters) { unsubVoters(); unsubVoters = null; }
+    votersPollId = id; votedNames = new Set(); applyVotedNames();
+    if (id) unsubVoters = watchVoters(id, set => { votedNames = set; applyVotedNames(); });
+  });
 }
 
 function showGridMessage(text) {
@@ -509,6 +517,18 @@ submitBtn.onclick = () => {
   nameInput.value = '';
   document.querySelectorAll('.name-preset-btn').forEach(b => b.classList.remove('selected-name'));
 };
+
+// Chi ha già votato sparisce dai pulsanti ("Altro" resta sempre)
+let votedNames = new Set(), votersPollId = null, unsubVoters = null;
+function applyVotedNames() {
+  document.querySelectorAll('.name-preset-btn').forEach(b => {
+    const n = b.getAttribute('data-name');
+    if (n === '__altro__') return;
+    const gone = votedNames.has(slugName(n));
+    b.style.display = gone ? 'none' : '';
+    if (gone && selectedPresetName === n) { selectedPresetName = null; b.classList.remove('selected-name'); }
+  });
+}
 
 // Gestione pulsanti nome preimpostati
 document.getElementById('nameButtonsGrid').addEventListener('click', (e) => {
