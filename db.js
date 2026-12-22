@@ -5,7 +5,7 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
 import {
   initializeFirestore, getFirestore, persistentLocalCache, persistentMultipleTabManager,
-  collection, doc, onSnapshot, setDoc, serverTimestamp
+  collection, doc, onSnapshot, setDoc, serverTimestamp, query, where
 } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 import { firebaseConfig } from './firebase-config.js';
 
@@ -45,6 +45,16 @@ export function watchActivePoll(cb) {
   return () => { unsubCfg(); if (unsubPoll) unsubPoll(); };
 }
 
+/**
+ * Chi ha già votato nel sondaggio (solo i nomi, senza le scelte).
+ * cb(Set di slug) — lo slug è quello di slugName(nome).
+ */
+export function watchVoters(pollId, cb) {
+  return onSnapshot(query(collection(db, 'voters'), where('pollId', '==', pollId)),
+    snap => cb(new Set(snap.docs.map(d => d.id.slice(pollId.length + 2)))),
+    () => cb(new Set()));   // regole non ancora aggiornate: nessun nome nascosto, il voto funziona lo stesso
+}
+
 export function slugName(name) {
   const s = String(name).normalize('NFD').replace(/[̀-ͯ]/g, '')
     .toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
@@ -57,9 +67,13 @@ export function slugName(name) {
  */
 export async function submitVote({ pollId, name, gameIds }) {
   const id = `${pollId}__${slugName(name)}`;
+  const clean = name.trim().slice(0, 40);
   const write = setDoc(doc(db, 'votes', id), {
-    pollId, name: name.trim().slice(0, 40), gameIds, votedAt: serverTimestamp()
+    pollId, name: clean, gameIds, votedAt: serverTimestamp()
   });
+  // Elenco pubblico "ha già votato" (solo il nome): serve a togliere il nome dai pulsanti.
+  // Indipendente dal voto: se fallisce, il voto resta valido.
+  setDoc(doc(db, 'voters', id), { pollId, name: clean, votedAt: serverTimestamp() }).catch(() => {});
   // Offline: Firestore tiene il voto in coda e lo spedisce appena torna la rete.
   const timeout = new Promise(res => setTimeout(() => res('pending'), 9000));
   return Promise.race([write.then(() => 'sent'), timeout]);
